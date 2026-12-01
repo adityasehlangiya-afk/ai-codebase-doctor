@@ -1,0 +1,61 @@
+name: AI Codebase Doctor CI/CD Quality Gate
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  codebase-doctor-scan:
+    name: Codebase Health & Security Audit
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Project Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run AI Codebase Doctor CI Scan
+        id: doctor_scan
+        run: |
+          python -m ai_codebase_doctor.cicd.doctor_ci --repo . --quality-gate 75.0
+        continue-on-error: true
+
+      - name: Upload SARIF Security Audit Report
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: build/reports/results.sarif
+        continue-on-error: true
+
+      - name: Post Markdown Summary to Job Summary
+        if: always()
+        run: |
+          if [ -f build/reports/codebase_doctor_summary.md ]; then
+            cat build/reports/codebase_doctor_summary.md >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Enforce Quality Gate Gatekeeper
+        run: |
+          if [ "${{ steps.doctor_scan.outcome }}" != "success" ]; then
+            echo "::error::AI Codebase Doctor Quality Gate FAILED. Merge blocked until vulnerabilities are resolved."
+            exit 1
+          fi
+          echo "::notice::AI Codebase Doctor Quality Gate PASSED successfully!"
